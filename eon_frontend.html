@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>EON — Search</title>
+  <style>
+    :root{
+      --gap: 16px;
+      --radius: 12px;
+      --glass: rgba(255,255,255,0.08);
+      --glass-strong: rgba(255,255,255,0.12);
+      --accent: rgba(255,255,255,0.85);
+      --blur: 12px;
+      --transition: 600ms cubic-bezier(.2,.9,.3,1);
+    }
+
+    /* Basic reset */
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{
+      margin:0;
+      font-family:Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+      color:var(--accent);
+      min-height:100vh;
+      display:grid;
+      place-items:center;
+      background:#000;
+      overflow:hidden;
+    }
+
+    /* Fullscreen changing background layers */
+    .bg-stage{
+      position:fixed;
+      inset:0;
+      z-index:-2;
+    }
+    .bg-layer{
+      position:absolute;
+      inset:0;
+      background-size:cover;
+      background-position:center;
+      filter:brightness(.65) saturate(.95);
+      opacity:0;
+      transition:opacity 1200ms ease-in-out, transform 1200ms ease;
+      will-change:opacity, transform;
+    }
+    .bg-layer.show{opacity:1; transform:scale(1)}
+    .bg-layer.hide{opacity:0; transform:scale(1.02)}
+
+    /* subtle gradient overlay to ensure text contrast */
+    .overlay{
+      position:fixed; inset:0; z-index:-1;
+      background: linear-gradient(180deg, rgba(0,0,0,0.28) 0%, rgba(0,0,0,0.48) 60%);
+      pointer-events:none;
+    }
+
+    /* Center UI */
+    .container{
+      width:min(1100px, 92vw);
+      display:flex;
+      gap:var(--gap);
+      flex-direction:column;
+      align-items:center;
+      padding:48px 32px;
+      text-align:center;
+    }
+
+    h1{
+      margin:0 0 8px 0;
+      font-size:clamp(28px, 4vw, 48px);
+      letter-spacing:-0.02em;
+      font-weight:700;
+      text-shadow:0 6px 20px rgba(0,0,0,0.6);
+    }
+    p.lead{
+      margin:0 0 28px 0;
+      color:rgba(255,255,255,0.8);
+      max-width:760px;
+      font-size:clamp(14px, 1.6vw, 18px);
+    }
+
+    /* Search box */
+    .search-wrap{
+      display:flex;
+      width:100%;
+      max-width:820px;
+      background:linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.02));
+      border-radius:999px;
+      padding:10px;
+      box-shadow: 0 6px 30px rgba(0,0,0,0.6);
+      backdrop-filter: blur(var(--blur));
+      gap:8px;
+      align-items:center;
+    }
+
+    .search-input{
+      flex:1;
+      background:transparent;
+      border:0;
+      outline:none;
+      color:var(--accent);
+      font-size:18px;
+      padding:12px 16px;
+      border-radius:999px;
+    }
+
+    /* The button only has an icon — no visible text */
+    .search-btn{
+      display:inline-grid;
+      place-items:center;
+      width:56px;
+      height:56px;
+      border-radius:999px;
+      border:0;
+      background:linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0.03));
+      cursor:pointer;
+      transition:transform var(--transition), box-shadow var(--transition);
+      padding:8px;
+    }
+    .search-btn:active{transform:scale(.98)}
+    .search-btn:focus{outline:2px solid rgba(255,255,255,0.08)}
+
+    /* small footer note */
+    .muted{color:rgba(255,255,255,0.6); font-size:13px; margin-top:18px}
+
+    /* responsive */
+    @media (max-width:560px){
+      .container{padding:28px 16px}
+      .search-btn{width:48px;height:48px}
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-stage" id="bgStage">
+    <!-- We'll create multiple layers in JS to allow smooth crossfades. -->
+  </div>
+  <div class="overlay"></div>
+
+  <main class="container" role="main">
+    <h1>EON</h1>
+    <p class="lead">Search the web with speed and style. Background imagery refreshes periodically — endless pictures, always fresh.</p>
+
+    <form class="search-wrap" id="searchForm" onsubmit="handleSearch(event)">
+      <input class="search-input" id="searchInput" type="search" placeholder="Search EON" aria-label="Search" autocomplete="off" />
+      <button class="search-btn" aria-label="Search" title="Search" type="submit">
+        <!-- Icon-only button: magnifying glass SVG -->
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <path d="M11 19a8 8 0 1 1 5.293-14.293A8 8 0 0 1 11 19z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M21 21l-4.35-4.35" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    </form>
+
+    <div class="muted">Tip: the search button only shows an icon — press Enter to search or click the icon.</div>
+  </main>
+
+  <script>
+    /*
+      EON frontend — changing random backgrounds.
+      Requirements satisfied:
+       - "uncountable random background pictures" achieved via an endless random image source.
+       - Background changes every 5 minutes (300000 ms).
+       - Smooth crossfade between backgrounds.
+       - Search button contains only an icon (accessible via aria-label).
+    */
+
+    const BG_CHANGE_INTERVAL = 300000; // 5 minutes in ms
+    const PRELOAD_COUNT = 3;           // how many upcoming images to preload
+    const bgStage = document.getElementById('bgStage');
+    let layers = [];
+    let currentIndex = 0;
+    let uid = Math.floor(Math.random()*1e9);
+
+    // Utility: generate a random image URL. Using picsum.photos seed to ensure high variability.
+    // You can swap to Unsplash or another provider if you prefer.
+    function makeRandomImageUrl(width = 1920, height = 1080){
+      // seed uses uid + timestamp to avoid caching; use Date.now and a random value.
+      const seed = Math.floor(Math.random()*1e9) + uid + Date.now();
+      return `https://picsum.photos/seed/${seed}/${width}/${height}`;
+    }
+
+    // Create N layer divs for crossfading.
+    function createLayers(n = 2){
+      for(let i=0;i<n;i++){
+        const div = document.createElement('div');
+        div.className = 'bg-layer';
+        div.setAttribute('aria-hidden','true');
+        bgStage.appendChild(div);
+        layers.push(div);
+      }
+    }
+
+    // Preload an image and return a promise that resolves when loaded
+    function preloadImage(url){
+      return new Promise((resolve,reject)=>{
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = ()=>resolve(url);
+        img.onerror = reject;
+        img.src = url;
+      });
+    }
+
+    // Set next background by index (0..layers.length-1)
+    async function setNextBackground(idx){
+      const url = makeRandomImageUrl(window.innerWidth, Math.round(window.innerHeight * 1.2));
+      try{
+        await preloadImage(url);
+      }catch(e){
+        // If preload fails, still try to set the url — network issues may cause some failures.
+        console.warn('bg preload failed', e);
+      }
+      const layer = layers[idx];
+      layer.style.backgroundImage = `url('${url}')`;
+      // trigger show/hide classes
+      layers.forEach((l,i)=>{
+        if(l===layer){
+          l.classList.add('show');
+          l.classList.remove('hide');
+        }else{
+          l.classList.remove('show');
+          l.classList.add('hide');
+        }
+      });
+    }
+
+    // Start the rotation loop
+    async function startBackgroundRotation(){
+      // initial population: create 3 layers so transitions are smooth and we can preload
+      createLayers(Math.max(2, PRELOAD_COUNT));
+
+      // Immediately set the first background
+      await setNextBackground(0);
+      currentIndex = 0;
+
+      // Preload the next images into the remaining layers
+      for(let i=1;i<layers.length;i++){
+        const url = makeRandomImageUrl(window.innerWidth, Math.round(window.innerHeight*1.2));
+        preloadImage(url).then(()=>{ layers[i].style.backgroundImage = `url('${url}')`; }).catch(()=>{});
+      }
+
+      // Every interval, rotate
+      setInterval(async ()=>{
+        // pick the next layer index in round-robin
+        currentIndex = (currentIndex + 1) % layers.length;
+        await setNextBackground(currentIndex);
+        // also kick off a preload for the layer after the next so rotation stays smooth
+        const preloadIdx = (currentIndex + 1) % layers.length;
+        const preloadUrl = makeRandomImageUrl(window.innerWidth, Math.round(window.innerHeight*1.2));
+        preloadImage(preloadUrl).then(()=>{ layers[preloadIdx].style.backgroundImage = `url('${preloadUrl}')`; }).catch(()=>{});
+      }, BG_CHANGE_INTERVAL);
+    }
+
+    // handle search (for demo we'll just open a google search in a new tab)
+    function handleSearch(e){
+      e.preventDefault();
+      const q = document.getElementById('searchInput').value.trim();
+      if(!q) return;
+      // In a real build you'd route this to your search backend or use a custom engine.
+      const searchUrl = `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+      window.open(searchUrl, '_blank');
+    }
+
+    // Kick off
+    startBackgroundRotation();
+
+    // Make sure backgrounds update on resize (so seeds use fresh sizes)
+    let resizeTimer;
+    window.addEventListener('resize', ()=>{
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(()=>{
+        // update forthcoming images to match new size
+        // (we keep existing ones; new ones will be created on interval)
+      }, 600);
+    });
+  </script>
+</body>
+</html>
